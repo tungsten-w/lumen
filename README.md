@@ -9,7 +9,7 @@
 Pick an image, and its colors ripple out to every themed corner of your Hyprland
 desktop light or dark, in one keypress.
 
-![version](https://img.shields.io/badge/version-v2.5-C36EFF?style=flat-square) ![Rust](https://img.shields.io/badge/built_with-Rust-2b86b5?style=flat-square&logo=rust&logoColor=white) ![Hyprland](https://img.shields.io/badge/Wayland-Hyprland-9ED53C?style=flat-square&logo=hyprland&logoColor=white) ![Quickshell](https://img.shields.io/badge/UI-Quickshell-FDBBFB?style=flat-square) ![License](https://img.shields.io/badge/license-MIT-65DDE1?style=flat-square)
+![version](https://img.shields.io/badge/version-v2.5.2-C36EFF?style=flat-square) ![Rust](https://img.shields.io/badge/built_with-Rust-2b86b5?style=flat-square&logo=rust&logoColor=white) ![Hyprland](https://img.shields.io/badge/Wayland-Hyprland-9ED53C?style=flat-square&logo=hyprland&logoColor=white) ![Quickshell](https://img.shields.io/badge/UI-Quickshell-FDBBFB?style=flat-square) ![License](https://img.shields.io/badge/license-MIT-65DDE1?style=flat-square)
 
 </div>
 
@@ -67,6 +67,20 @@ day or the season and never think about it again.
 ![Lumen showcase](https://github.com/tungsten-w/lumen/blob/main/showcase/showcase.png?raw=1)
 
 </div>
+
+---
+
+##  What's new in v2.5.2
+
+| | v2.5.1 | v2.5.2 |
+|---|--------|--------|
+| Changing wallpaper with Spotify open, without spicetify or Noctalia | 17 s | **1 s** |
+| Building 142 thumbnails | 7.4 s | **5.8 s** |
+| Thumbnails already cached | 3 ms | 3 ms |
+
+Measured on a 16-thread machine, the first row with stand-ins for the desktop
+tools. Everything else that changed is in the
+[release notes](https://github.com/tungsten-w/lumen/releases/tag/v2.5.2).
 
 ---
 
