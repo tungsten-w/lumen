@@ -9,7 +9,7 @@
 Pick an image, and its colors ripple out to every themed corner of your Hyprland
 desktop light or dark, in one keypress.
 
-![version](https://img.shields.io/badge/version-v2.4-C36EFF?style=flat-square) ![Rust](https://img.shields.io/badge/built_with-Rust-2b86b5?style=flat-square&logo=rust&logoColor=white) ![Hyprland](https://img.shields.io/badge/Wayland-Hyprland-9ED53C?style=flat-square&logo=hyprland&logoColor=white) ![Quickshell](https://img.shields.io/badge/UI-Quickshell-FDBBFB?style=flat-square) ![License](https://img.shields.io/badge/license-MIT-65DDE1?style=flat-square)
+![version](https://img.shields.io/badge/version-v2.5-C36EFF?style=flat-square) ![Rust](https://img.shields.io/badge/built_with-Rust-2b86b5?style=flat-square&logo=rust&logoColor=white) ![Hyprland](https://img.shields.io/badge/Wayland-Hyprland-9ED53C?style=flat-square&logo=hyprland&logoColor=white) ![Quickshell](https://img.shields.io/badge/UI-Quickshell-FDBBFB?style=flat-square) ![License](https://img.shields.io/badge/license-MIT-65DDE1?style=flat-square)
 
 </div>
 
@@ -568,7 +568,7 @@ lightness underneath; <kbd>Enter</kbd> again hands it back to `auto`.
 
 Sub-directories are searched too, so organise inside them however you like.
 Thumbnails go into a hidden `.thumbnails/` folder in each directory, one `magick`
-per core, capped at 512px — and are regenerated when the source changes, or when
+per core (fewer when memory is short), capped at 512px — and are regenerated when the source changes, or when
 a larger, older cache is found. `lumen --thumbs` builds them all ahead of time and
 sweeps out the ones whose wallpaper is gone.
 

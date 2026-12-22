@@ -197,26 +197,47 @@ fn expand_home(path: &str) -> PathBuf {
     }
 }
 
+/// How many images to convert at once: one per core, but no more than the free
+/// memory can hold. A 10240x5760 PNG takes ImageMagick 1.6 GB on its own, so one
+/// per core would push a laptop with 8 GB into swap.
 fn parallelism() -> usize {
-    thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
+    let cores = thread::available_parallelism().map_or(4, |n| n.get());
+    let memory = fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|meminfo| available_gib(&meminfo))
+        .unwrap_or(cores);
+    cores.min(memory).max(1)
+}
+
+/// `MemAvailable` out of `/proc/meminfo`, in whole GiB.
+fn available_gib(meminfo: &str) -> Option<usize> {
+    let line = meminfo
+        .lines()
+        .find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    let kib: usize = line.split_whitespace().next()?.parse().ok()?;
+    Some(kib / (1024 * 1024))
 }
 
 fn is_image(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| matches!(e.to_lowercase().as_str(), "jpg" | "jpeg" | "png" | "gif" | "webp"))
+        .map(|e| {
+            matches!(
+                e.to_lowercase().as_str(),
+                "jpg" | "jpeg" | "png" | "gif" | "webp"
+            )
+        })
         .unwrap_or(false)
 }
 
-/// Recursively collects image files under `dir`, skipping anything under `exclude`.
-fn find_images(dir: &Path, exclude: &Path) -> Vec<PathBuf> {
+/// Recursively collects image files under `dir`, skipping every thumbnail cache:
+/// a folder of your own may well contain another one that has its own.
+fn find_images(dir: &Path) -> Vec<PathBuf> {
     let mut result = Vec::new();
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.starts_with(exclude) {
+            if entry.file_name() == ".thumbnails" {
                 continue;
             }
             // `entry.file_type()` comes from the readdir d_type, so it costs no
@@ -229,7 +250,7 @@ fn find_images(dir: &Path, exclude: &Path) -> Vec<PathBuf> {
                 ft.is_dir()
             };
             if is_dir {
-                result.extend(find_images(&path, exclude));
+                result.extend(find_images(&path));
             } else if is_image(&path) {
                 result.push(path);
             }
@@ -318,9 +339,9 @@ fn is_outdated(made: &Path, img: &Path) -> bool {
     mtime(made) < mtime(img)
 }
 
-/// Regenerates every stale thumbnail and GIF preview, one process per core.
+/// Regenerates every stale thumbnail and GIF preview, `parallelism()` at a time.
 ///
-/// `MAGICK_THREAD_LIMIT=1` matters as much as the fan-out here: left alone each
+/// `-limit thread 1` matters as much as the fan-out here: left alone each
 /// magick spins up its own OpenMP pool, and the resulting oversubscription costs
 /// more than it buys once we are already running one process per core.
 fn generate_thumbnails(pairs: &[(PathBuf, PathBuf)]) {
@@ -341,7 +362,21 @@ fn generate_thumbnails(pairs: &[(PathBuf, PathBuf)]) {
                 while let Some((img, out)) = todo.get(next.fetch_add(1, Ordering::Relaxed)) {
                     if out.extension().is_none_or(|e| e != "gif") {
                         let size = format!("{THUMB_MAX_EDGE}x{THUMB_MAX_EDGE}>");
-                        magick_png(img, &["-[0]", "-thumbnail", &size, "-strip"], out);
+                        // Twice the target: libjpeg skips most of a huge JPEG,
+                        // and the resize still has pixels to average.
+                        let hint = format!("jpeg:size={0}x{0}", THUMB_MAX_EDGE * 2);
+                        let options = [
+                            "-limit",
+                            "thread",
+                            "1",
+                            "-define",
+                            &hint,
+                            "-[0]",
+                            "-thumbnail",
+                            &size,
+                            "-strip",
+                        ];
+                        magick_png(img, &options, out);
                         continue;
                     }
                     let part = format!("{}.part", out.display());
@@ -368,13 +403,17 @@ fn generate_thumbnails(pairs: &[(PathBuf, PathBuf)]) {
 fn thumb_pairs(dir: &Path) -> Option<Vec<(PathBuf, PathBuf)>> {
     let thumb_dir = dir.join(".thumbnails");
     fs::create_dir_all(&thumb_dir).ok()?;
-    let mut images = find_images(dir, &thumb_dir);
+    let mut images = find_images(dir);
     images.sort();
     // `a.jpg`, `a.gif` and `sub/a.jpg` would all land on `a.png`: the first keeps
     // the short name, the others take their full name, then their path.
     let mut taken = std::collections::HashSet::new();
     let pairs = images.into_iter().filter_map(|img| {
-        let relative = img.strip_prefix(dir).ok()?.to_string_lossy().replace('/', "_");
+        let relative = img
+            .strip_prefix(dir)
+            .ok()?
+            .to_string_lossy()
+            .replace('/', "_");
         let names = [
             img.file_stem()?.to_string_lossy().into_owned(),
             img.file_name()?.to_string_lossy().into_owned(),
@@ -393,7 +432,10 @@ fn thumb_pairs(dir: &Path) -> Option<Vec<(PathBuf, PathBuf)>> {
 /// treat that as an error, but `--settings` is happy to show an empty grid.
 fn wallpaper_entries(dir: &Path) -> Vec<(PathBuf, PathBuf)> {
     let Some(pairs) = thumb_pairs(dir) else {
-        eprintln!("Erreur : impossible de créer les vignettes de {}.", dir.display());
+        eprintln!(
+            "Erreur : impossible de créer les vignettes de {}.",
+            dir.display()
+        );
         return Vec::new();
     };
     generate_thumbnails(&pairs);
@@ -469,7 +511,7 @@ fn pick_random(dir: &Path) -> Option<PathBuf> {
         std::process::exit(1);
     }
 
-    let images = find_images(dir, &dir.join(".thumbnails"));
+    let images = find_images(dir);
     if images.is_empty() {
         eprintln!("Erreur : Aucune image dans {}.", dir.display());
         std::process::exit(1);
@@ -484,7 +526,12 @@ fn update_json_field(path: &Path, key: &str, value: &str) {
     let Ok(mut json) = serde_json::from_str::<serde_json::Value>(&content) else {
         return;
     };
-    json[key] = serde_json::Value::String(value.to_string());
+    // Indexing anything but an object by name panics; and Obsidian reloads on
+    // every write, so an unchanged value is not worth one.
+    if !json.is_object() || json.get(key).is_some_and(|held| held == value) {
+        return;
+    }
+    json[key] = value.into();
     if let Ok(out) = serde_json::to_string_pretty(&json) {
         let _ = fs::write(path, out);
     }
@@ -954,6 +1001,10 @@ fn show_wallpaper(wallpaper: &Path, transition_started: &AtomicBool) {
 /// Apply wallpaper and themes. Every step is independent of the others, so each
 /// gets a thread and the whole thing takes as long as the slowest one.
 fn apply_all(wallpaper: &Path, dark: bool) {
+    // The real file: picking `current_wallpaper.jpg` itself out of a folder of
+    // your own would otherwise leave that link pointing at itself.
+    let real = fs::canonicalize(wallpaper);
+    let wallpaper = real.as_deref().unwrap_or(wallpaper);
     // Everything the theming tools write from here on is newer than this.
     let started = SystemTime::now();
     let mode = if dark { "dark" } else { "light" };
@@ -1015,7 +1066,9 @@ fn apply_all(wallpaper: &Path, dark: bool) {
             if run_pywal {
                 // `-n`: pywal would otherwise set the wallpaper a second time
                 // itself, through a plain `awww img` — over the GIF player too.
-                let flags: &[&str] = if dark { &["-nq"] } else { &["-lnq"] };
+                // `-s`: no colour sequences to open terminals, or they would
+                // keep pywal's palette over the Noctalia theme Ghostty reloads.
+                let flags: &[&str] = if dark { &["-nqs"] } else { &["-lnqs"] };
                 run(Command::new("wal").arg("-i").arg(wallpaper).args(flags));
             }
             if run_wallust
@@ -1055,7 +1108,8 @@ fn apply_all(wallpaper: &Path, dark: bool) {
         // Noctalia + Spicetify
         scope.spawn(|| {
             after_transition();
-            if std::env::var("LUMEN_SKIP_NOCTALIA").as_deref() != Ok("1") {
+            if std::env::var("LUMEN_SKIP_NOCTALIA").as_deref() != Ok("1") && has_command("noctalia")
+            {
                 if !is_running("noctalia") {
                     let _ = Command::new("nohup")
                         .args(["noctalia", "-d"])
@@ -1072,7 +1126,8 @@ fn apply_all(wallpaper: &Path, dark: bool) {
 
             // A watcher already running sees Noctalia's rewrite of `color.ini`
             // by itself and reloads Spotify; there is nothing to wait for.
-            if is_running("spotify") && !spicetify_is_watching() {
+            // Without spicetify, all this would do is restart Spotify for nothing.
+            if has_command("spicetify") && is_running("spotify") && !spicetify_is_watching() {
                 // Spotify's colours are not ours to write: Noctalia's own
                 // spicetify template writes them, and it does so a good while
                 // after `wallpaper-set` has returned — measured at three seconds.
@@ -1361,7 +1416,8 @@ fn take_auto_lock() {
         let _ = Command::new("kill").args(["-9", &pid]).status();
     }
 
-    for tool in ["wal -i", "wallust run", "matugen image"] {
+    // `wal` from the start of a word: `journal -i` ends in it too.
+    for tool in ["(^|[/ ])wal -i", "wallust run", "matugen image"] {
         let _ = Command::new("pkill").args(["-9", "-f", tool]).status();
     }
 
@@ -1454,9 +1510,11 @@ fn main() {
         println!("{USAGE}");
         return;
     }
-    // Nothing below draws before this: /tmp does not survive a reboot, and the
-    // menu is the first thing that wants the image back.
-    restore_current_wallpaper();
+    // /tmp does not survive a reboot, and the windows want the image back before
+    // they draw. The other modes show nothing, or replace it straight away.
+    if !matches!(flag, Some("--time" | "--season" | "--thumbs")) {
+        restore_current_wallpaper();
+    }
 
     match flag {
         // Unattended: no prompt at all, for a timer or a keybind of its own.
@@ -1942,6 +2000,29 @@ color_scheme           = Comfy
     }
 
     #[test]
+    fn available_memory_is_read_from_meminfo() {
+        let meminfo = "MemTotal: 8000000 kB\nMemFree: 100 kB\nMemAvailable:    5452595 kB\n";
+        assert_eq!(available_gib(meminfo), Some(5));
+        assert_eq!(available_gib("MemTotal: 8000000 kB"), None);
+        assert!(parallelism() >= 1);
+    }
+
+    #[test]
+    fn update_json_field_survives_a_file_that_is_not_an_object() {
+        let file = std::env::temp_dir().join(format!("lumen_json_{}", std::process::id()));
+        fs::write(&file, "[1]").unwrap();
+        update_json_field(&file, "theme", "dark");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "[1]");
+
+        fs::write(&file, r#"{"a":1,"theme":"light"}"#).unwrap();
+        update_json_field(&file, "theme", "dark");
+        let held: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(held, serde_json::json!({"a": 1, "theme": "dark"}));
+        fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
     fn find_images_is_recursive_sorted_and_excludes_thumbnails() {
         let base = std::env::temp_dir().join(format!("lumen_test_{}", std::process::id()));
         let sub = base.join("nested");
@@ -1954,8 +2035,11 @@ color_scheme           = Comfy
         fs::write(sub.join("c.webp"), b"x").unwrap();
         fs::write(base.join("ignored.txt"), b"x").unwrap();
         fs::write(thumb_dir.join("a.png"), b"x").unwrap();
+        // A sub-folder that was itself opened as a folder once.
+        fs::create_dir_all(sub.join(".thumbnails")).unwrap();
+        fs::write(sub.join(".thumbnails/c.png"), b"x").unwrap();
 
-        let mut found = find_images(&base, &thumb_dir);
+        let mut found = find_images(&base);
         found.sort();
 
         let expected = {
